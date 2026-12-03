@@ -29,6 +29,49 @@ ShellRoot {
         for (let child of item.children || []) { const found=find(child,name); if(found) return found; }
         return null;
     }
+    function publish(category, rows): void {
+        launcher.receive(JSON.stringify({type:"catalog", category:category, rows:rows, loading:false, message:""}));
+    }
+
+    function checkClipboardNavigation(field): void {
+        const view = find(launcher.windowItem.contentItem, "launcher-results");
+        require(launcher.currentIndex === 0 && view.currentItem.Accessible.name === "1. Entry 40",
+            "Fresh history did not open on the newest entry");
+        const row = view.currentItem;
+        const number = find(row, "launcher-row-number");
+        const icon = find(row, "launcher-result-icon");
+        const title = find(row, "launcher-result-title");
+        require(number.visible && number.text === "1" && title.text === row.modelData.title,
+            "The number and clipboard preview must be separate");
+        require(number.mapToItem(row, number.width, 0).x < icon.mapToItem(row, 0, 0).x
+            && icon.mapToItem(row, icon.width, 0).x < title.mapToItem(row, 0, 0).x,
+            "Expected the number, then the icon, then the clipboard preview");
+        events.keyClick(Qt.Key_Up, Qt.NoModifier, 0);
+        require(launcher.currentIndex === 0, "Up wrapped to the oldest entry");
+        events.keyClick(Qt.Key_Down, Qt.NoModifier, 0);
+        require(view.currentItem.Accessible.name === "2. Recent match", "Down skipped the second entry");
+        publish("power", []);
+        require(launcher.currentIndex === 1, "Background catalog update moved the clipboard selection");
+
+        const newEntry = {id:"clip:41", title:"New entry", clipboardKind:"text"};
+        publish("clipboard", [newEntry].concat(launcher.results));
+        require(launcher.currentIndex === 2 && launcher.results[2].id === "clip:39",
+            "New copy moved selection away from the entry being read");
+        field.text = "match";
+        require(view.currentItem.Accessible.name === "1. Recent match", "Search did not start with the newest match");
+        events.keyClick(Qt.Key_J, Qt.ControlModifier, 0);
+        require(view.currentItem.Accessible.name === "2. Match", "Ctrl+J skipped an older match");
+        events.keyClick(Qt.Key_Down, Qt.NoModifier, 0);
+        require(launcher.currentIndex === 1, "Down wrapped at the end of the matches");
+        field.text = "";
+        for (let i = 0; i < 15; ++i) events.keyClick(Qt.Key_Down, Qt.NoModifier, 0);
+        require(launcher.currentIndex === 15 && view.contentY > view.originY, "Down did not scroll through history");
+        launcher.close();
+        launcher.open("clipboard");
+        require(launcher.currentIndex === 0 && view.atYBeginning, "Reopening retained the old scroll position");
+        field.forceActiveFocus();
+        events.keyClick(Qt.Key_Down, Qt.NoModifier, 0);
+    }
     Timer {
         interval: 100; running: true; repeat: true
         onTriggered: {
@@ -62,20 +105,26 @@ ShellRoot {
                     events.keyClick(Qt.Key_Return,Qt.NoModifier,0);
                     root.require(!launcher.opened,"Enter did not close app launcher"); root.phase=4;
                 } else if(root.phase===4) {
+                    root.publish("clipboard", [{id:"clip:2", title:"Old cached entry", clipboardKind:"text"}]);
                     launcher.open("clipboard"); root.phase=5;
-                } else if(root.phase===5 && launcher.results.length===1) {
+                } else if(root.phase===5 && launcher.results.length===40) {
+                    root.checkClipboardNavigation(field);
+                    root.phase=6;
+                } else if(root.phase===6 && launcher.results.length===40) {
+                    root.require(launcher.currentIndex===1 && launcher.results[1].id==="clip:39",
+                        "A Down press during opening jumped when fresh history arrived");
                     field.forceActiveFocus();
                     events.keyClick(Qt.Key_Return,Qt.ShiftModifier,0);
-                    root.require(!launcher.opened,"Shift+Enter did not close clipboard"); root.phase=6;
-                } else if(root.phase===6) {
-                    launcher.open("widgets"); root.phase=7;
-                } else if(root.phase===7 && launcher.results.length===3) {
+                    root.require(!launcher.opened,"Shift+Enter did not close clipboard"); root.phase=7;
+                } else if(root.phase===7) {
+                    launcher.open("widgets"); root.phase=8;
+                } else if(root.phase===8 && launcher.results.length===3) {
                     field.text="awake";
                     launcher.currentIndex=launcher.results.findIndex(row=>row.id==="idle:awake");
                     launcher.focusInput();
                     events.keyClick(Qt.Key_Return,Qt.NoModifier,0);
-                    root.require(launcher.opened,"Widget action closed launcher"); root.phase=8;
-                } else if(root.phase===8 && launcher.results.find(row=>row.id==="idle:awake")?.selected) {
+                    root.require(launcher.opened,"Widget action closed launcher"); root.phase=9;
+                } else if(root.phase===9 && launcher.results.find(row=>row.id==="idle:awake")?.selected) {
                     root.require(awakeIndicator.visible,"Stay awake indicator missing");
                     launcher.close();
                     root.require(awakeIndicator.visible,"Closing launcher hid Stay awake indicator");
@@ -85,8 +134,8 @@ ShellRoot {
                     events.mouseClick(awake,awake.width/2,awake.height/2,Qt.LeftButton,Qt.NoModifier,0);
                     const automatic=root.find(launcher.windowItem.contentItem,"launcher-sleep-auto");
                     events.mouseClick(automatic,automatic.width/2,automatic.height/2,Qt.LeftButton,Qt.NoModifier,0);
-                    root.phase=9;
-                } else if(root.phase===9 && launcher.results.find(row=>row.id==="idle:auto")?.selected) {
+                    root.phase=10;
+                } else if(root.phase===10 && launcher.results.find(row=>row.id==="idle:auto")?.selected) {
                     root.require(!awakeIndicator.visible,"Stay awake indicator remained after normal sleep selected");
                     root.require(!launcher.results.find(row=>row.id==="idle:awake")?.selected,"Both sleep choices selected");
                     root.require(root.find(launcher.windowItem.contentItem,"launcher-sleep-external").visible,"Other app status hidden");
@@ -104,12 +153,12 @@ ShellRoot {
                     root.require(!launcher.opened,"Escape on Refresh did not close");
                     launcher.receive(JSON.stringify({type:"error",message:"Late background error"}));
                     root.require(!launcher.opened,"Late error reopened dismissed launcher");
-                    root.phase=10;
-                } else if(root.phase===10) {
-                    launcher.open("shortcuts"); root.phase=11;
-                } else if(root.phase===11 && !launcher.transportReady && launcher.message.includes("Refresh to retry")) {
-                    events.keyClick(Qt.Key_F5,Qt.NoModifier,0); root.phase=12;
-                } else if(root.phase===12 && launcher.results[0]?.id==="shortcut:test") {
+                    root.phase=11;
+                } else if(root.phase===11) {
+                    launcher.open("shortcuts"); root.phase=12;
+                } else if(root.phase===12 && !launcher.transportReady && launcher.message.includes("Refresh to retry")) {
+                    events.keyClick(Qt.Key_F5,Qt.NoModifier,0); root.phase=13;
+                } else if(root.phase===13 && launcher.results[0]?.id==="shortcut:test") {
                     root.require(launcher.transportReady && !launcher.message,"Refresh did not recover failed service");
                     console.log("LAUNCHER_UI_PASSED"); Qt.quit();
                 }

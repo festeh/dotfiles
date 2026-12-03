@@ -19,13 +19,21 @@ Scope {
     property string message: ""
     property string previousWindow: ""
     property var selectedScreen: null
-    property var catalogs: ({})
+    readonly property QtObject catalogs: QtObject {
+        property var apps: []
+        property var books: []
+        property var clipboard: []
+        property var power: []
+        property var shortcuts: []
+        property var widgets: []
+    }
     property var metadata: ({})
     property var coverSources: ({})
     property var pendingAction: null
     property bool transportReady: false
     property int catalogRequestId: 0
     property bool recoveryAttempted: false
+    property bool openingClipboard: false
     property bool testMode: false
     property bool reopenOnActionError: false
     readonly property bool keepAwake: transportReady
@@ -41,7 +49,8 @@ Scope {
         {id: "widgets", title: "Widgets", icon: "preferences-system"}
     ]
     readonly property var currentCategory: categories.find(item => item.id === category) || categories[0]
-    readonly property var results: category === "widgets" ? catalogs.widgets || [] : Search.rank(catalogs[category] || [], query)
+    readonly property var results: category === "widgets" ? catalogs.widgets
+        : Search.rank(catalogs[category], query, category === "clipboard")
     readonly property var currentMeta: metadata[category] || ({loading: !transportReady, message: ""})
 
     function send(command): void {
@@ -56,6 +65,7 @@ Scope {
 
     function requestCatalog(action: string): void {
         recoveryAttempted = false;
+        if (action === "show") openingClipboard = category === "clipboard";
         message = "";
         if (helper.running) sendCatalogRequest(action);
         else helper.running = true; // onStarted opens the current category.
@@ -84,6 +94,7 @@ Scope {
         window.visible = true;
         requestCatalog("show");
         resultsView.currentIndex = results.length ? 0 : -1;
+        if (category === "clipboard") resultsView.positionViewAtBeginning();
         Qt.callLater(() => { focusInput(); grab.active = !testMode; });
     }
 
@@ -110,7 +121,10 @@ Scope {
 
     function moveSelection(delta: int): void {
         if (!results.length) return;
-        resultsView.currentIndex = (Math.max(0, resultsView.currentIndex) + delta + results.length) % results.length;
+        if (category === "clipboard")
+            resultsView.currentIndex = Math.max(0, Math.min(results.length - 1, resultsView.currentIndex + delta));
+        else
+            resultsView.currentIndex = (Math.max(0, resultsView.currentIndex) + delta + results.length) % results.length;
         resultsView.positionViewAtIndex(resultsView.currentIndex, ListView.Contain);
     }
 
@@ -151,17 +165,20 @@ Scope {
                 if (value.requestId === catalogRequestId) replyTimeout.stop();
             } else if (value.type === "catalog") {
                 transportReady = true;
-                const selected = resultsView.currentIndex >= 0 ? results[resultsView.currentIndex]?.id : "";
-                const next = Object.assign({}, catalogs);
-                next[value.category] = Search.prepare(value.rows);
-                catalogs = next;
+                const previousIndex = resultsView.currentIndex;
+                // While opening, a cached row can be hundreds of places older in the fresh history.
+                const keepPosition = category === "clipboard" && (openingClipboard || previousIndex === 0);
+                const selected = keepPosition ? null : results[previousIndex]?.id;
+                catalogs[value.category] = Search.prepare(value.rows);
                 if (value.category === "books") coverSources = ({});
                 const state = Object.assign({}, metadata);
                 state[value.category] = {loading: value.loading, message: value.message};
                 metadata = state;
                 if (value.category === category) {
-                    const index = results.findIndex(row => row.id === selected);
-                    resultsView.currentIndex = results.length ? Math.max(0, index) : -1;
+                    const index = selected ? results.findIndex(row => row.id === selected) : -1;
+                    const fallback = category === "clipboard" ? previousIndex : 0;
+                    resultsView.currentIndex = index >= 0 ? index : Math.min(results.length - 1, Math.max(0, fallback));
+                    if (category === "clipboard" && !value.loading) openingClipboard = false;
                     coverDelay.restart();
                 }
             } else if (value.type === "cover") {
@@ -430,6 +447,12 @@ Scope {
                     onContentYChanged: coverDelay.restart()
                     ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
+                    TextMetrics {
+                        id: clipboardNumberMetrics
+                        font { family: Theme.fontFamily; pixelSize: 12 }
+                        text: String(resultsView.count)
+                    }
+
                     delegate: Button {
                         id: resultButton
                         required property var modelData
@@ -441,7 +464,7 @@ Scope {
                         focusPolicy: Qt.NoFocus
                         enabled: modelData.enabled !== false
                         opacity: enabled ? 1 : 0.45
-                        Accessible.name: modelData.title
+                        Accessible.name: (rowNumber.visible ? rowNumber.text + ". " : "") + modelData.title
                         Accessible.description: modelData.detail || ""
                         background: Rectangle {
                             radius: 9
@@ -451,12 +474,24 @@ Scope {
                         }
                         contentItem: RowLayout {
                             spacing: 13
-                            Item {
+                            Text {
+                                id: rowNumber
+                                objectName: "launcher-row-number"
+                                visible: root.category === "clipboard"
                                 Layout.leftMargin: 13
+                                Layout.preferredWidth: clipboardNumberMetrics.advanceWidth
+                                horizontalAlignment: Text.AlignRight
+                                text: String(resultButton.index + 1)
+                                color: Theme.subtext
+                                font: clipboardNumberMetrics.font
+                            }
+                            Item {
+                                Layout.leftMargin: rowNumber.visible ? 0 : 13
                                 Layout.preferredWidth: 32
                                 Layout.preferredHeight: 42
                                 IconImage {
                                     id: resultIcon
+                                    objectName: "launcher-result-icon"
                                     anchors.centerIn: parent
                                     implicitSize: resultButton.modelData.cover || root.coverSources[resultButton.modelData.id] ? 38 : 27
                                     source: root.iconFor(resultButton.modelData)
@@ -473,6 +508,7 @@ Scope {
                                 Layout.fillWidth: true
                                 spacing: 4
                                 Text {
+                                    objectName: "launcher-result-title"
                                     Layout.fillWidth: true
                                     text: resultButton.modelData.title
                                     textFormat: Text.PlainText

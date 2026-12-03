@@ -28,7 +28,7 @@ function score(text, word) {
     return Math.min(85, result / Math.max(word.length, 1) * 5);
 }
 
-function rank(rows, query) {
+function rank(rows, query, keepOrder = false) {
     const words = normalize(query).trim().split(/\s+/).filter(Boolean);
     if (!words.length) return rows.slice();
     const matches = [];
@@ -43,8 +43,9 @@ function rank(rows, query) {
         }
         if (valid) matches.push({row: row, quality: Math.floor(total / 8), index: index});
     }
-    matches.sort((a, b) => b.quality - a.quality
-        || (b.row.usage || 0) - (a.row.usage || 0) || a.index - b.index);
+    if (!keepOrder)
+        matches.sort((a, b) => b.quality - a.quality
+            || (b.row.usage || 0) - (a.row.usage || 0) || a.index - b.index);
     return matches.map(match => match.row);
 }
 

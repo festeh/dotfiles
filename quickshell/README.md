@@ -85,6 +85,9 @@ recency is imported locally.
 `QS_BOOK_LIBRARY` optionally overrides the default library root before startup.
 
 Clipboard retains `cliphist` storage and the existing text/image capture watchers.
+Entries are numbered before the icon, starting at 1 for the newest. Down and
+Ctrl+J step toward older entries and stop at the end. Searching numbers the
+matches in the same newest-first order.
 Text entries use a T icon and images a picture icon, without redundant type labels.
 It reads on opening, then follows database changes only while visible. Search
 covers cliphist's previews (currently truncated to 100 characters), not full

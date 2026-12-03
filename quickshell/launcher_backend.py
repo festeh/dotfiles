@@ -635,7 +635,8 @@ class Backend:
             # Apps is already published at startup, on desktop catalog changes
             # and after usage changes. Reopening must not replace its QML model
             # and recreate delegates/icons for an unchanged catalog.
-            if category != "apps":
+            # Clipboard publishes its cached rows as loading, then the fresh history.
+            if category not in ("apps", "clipboard"):
                 self.publish(category)
             if category == "books" and not self.book_dirs: self.schedule_books()
             elif category == "clipboard": self.load_clipboard()
