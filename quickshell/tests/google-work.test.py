@@ -138,6 +138,31 @@ class WorkTests(unittest.TestCase):
         self.assertEqual(len(client.events), 30)
         self.assertEqual(client.api.call_args.args[1]['pageToken'], 'more')
 
+    def test_silent_retry_only_syncs_the_failed_provider_and_preserves_its_backoff(self):
+        client = self.client()
+        client.mail_visible = True
+        client.snapshot['gmail']['status'] = 'ok'
+        client.snapshot['calendar'].update(status='stale', updatedAt=1)
+        client.sync_gmail = Mock()
+        client.api = Mock(side_effect=[work.GoogleError(503), {}])
+        daemon = work.Daemon.__new__(work.Daemon)
+        daemon.client, daemon.publish, daemon.enqueue = client, Mock(), Mock()
+        deadline = work.time.monotonic() + 180
+        daemon.due, daemon.failures = {'gmail': 0, 'calendar': deadline}, {'gmail': 0, 'calendar': 1}
+
+        daemon.sync(retry='calendar')
+        self.assertEqual(daemon.due['calendar'], deadline)
+        self.assertEqual(daemon.failures['calendar'], 1)
+        daemon.sync(retry='calendar')
+        self.assertEqual(client.snapshot['calendar']['status'], 'ok')
+        self.assertEqual(daemon.failures['calendar'], 0)
+        for status in ('ok', 'auth', 'setup'):
+            client.snapshot['calendar']['status'] = status
+            daemon.sync(retry='calendar')
+        self.assertEqual(client.api.call_count, 2)
+        client.sync_gmail.assert_not_called()
+        daemon.enqueue.assert_not_called()
+
     def test_calendar_links_pin_work_account_and_reject_other_hosts(self):
         self.assertEqual(work.calendar_link('https://example.invalid/event', 'work@example.invalid'), '')
         url = work.calendar_link('https://calendar.google.com/calendar/event?eid=fixture&authuser=0', 'work@example.invalid')

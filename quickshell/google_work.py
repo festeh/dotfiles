@@ -415,25 +415,32 @@ class Daemon:
         self.enqueue("sync")
         return self.GLib.SOURCE_CONTINUE
 
-    def error(self, provider, error):
+    def error(self, provider, error, *, interactive=False):
         state = self.client.snapshot[provider]
         auth = isinstance(error, GoogleError) and error.status in (401, 403)
         message = str(error) if isinstance(error, GoogleError) else "Could not update. Retry when connected."
-        state.update(status="auth" if auth else "stale" if state.get("updatedAt") else "error", message=message)
+        state.update(status="auth" if auth else "stale" if state.get("updatedAt") else "error",
+                     message=message, actionError=interactive)
 
-    def sync(self, force=False):
+    def sync(self, force=False, retry=""):
+        if retry and self.client.snapshot[retry]["status"] not in ("stale", "error"):
+            return
         for provider, interval in (("gmail", 60), ("calendar", 180)):
-            if not force and time.monotonic() < self.due[provider]: continue
+            if retry:
+                if provider != retry: continue
+            elif not force and time.monotonic() < self.due[provider]: continue
             try:
                 getattr(self.client, "sync_" + provider)()
                 self.failures[provider] = 0
                 self.due[provider] = time.monotonic() + interval
             except Exception as error:
-                self.failures[provider] += 1
-                self.due[provider] = time.monotonic() + min(900, interval * 2 ** min(self.failures[provider], 4))
+                # Extra attempts during the UI grace period keep the regular retry deadline.
+                if not retry or not self.failures[provider]:
+                    self.failures[provider] += 1
+                    self.due[provider] = time.monotonic() + min(900, interval * 2 ** min(self.failures[provider], 4))
                 self.error(provider, error)
             self.publish()
-        if self.client.mail_visible and self.client.snapshot["gmail"]["status"] == "ok":
+        if retry != "calendar" and self.client.mail_visible and self.client.snapshot["gmail"]["status"] == "ok":
             self.enqueue("previews")
 
     def work(self):
@@ -442,8 +449,8 @@ class Daemon:
                 while not self.jobs: self.condition.wait()
                 action, identity = self.jobs.popleft()
             try:
-                if action in ("sync", "refresh"):
-                    self.sync(force=action == "refresh")
+                if action in ("sync", "refresh", "retry"):
+                    self.sync(force=action == "refresh", retry=identity)
                 elif action == "previews":
                     if self.client.mail_visible:
                         self.client.snapshot["gmail"]["loading"] = True
@@ -460,7 +467,7 @@ class Daemon:
                     self.client.authorize()
                     self.enqueue("refresh")
             except Exception as error:
-                self.error("gmail", error)
+                self.error("gmail", error, interactive=action in ("read", "authorize"))
             finally:
                 self.client.snapshot["authorizing"] = False
                 self.client.snapshot["gmail"].update(loading=False, busyIds=[])
@@ -490,7 +497,7 @@ class Daemon:
                     return
             except self.GLib.Error:
                 pass
-            self.client.snapshot[kind]["message"] = "Could not open the browser. Try again."
+            self.client.snapshot[kind].update(message="Could not open the browser. Try again.", actionError=True)
             self.publish()
 
     def command(self, value):
@@ -508,6 +515,7 @@ class Daemon:
             self.enqueue("previews")
         elif action == "read": self.enqueue("read", str(value.get("id", "")))
         elif action == "refresh": self.request_refresh()
+        elif action == "retry" and value.get("kind") in ("gmail", "calendar"): self.enqueue("retry", value["kind"])
         elif action == "authorize": self.enqueue("authorize")
         elif action == "open" and value.get("kind") in ("gmail", "calendar"):
             self.open_browser(value["kind"], str(value.get("id", "")))

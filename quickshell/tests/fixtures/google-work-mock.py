@@ -21,5 +21,15 @@ for line in sys.stdin:
             snapshot['gmail']['rows'] = [row for row in snapshot['gmail']['rows'] if row['id'] != 'one']
             snapshot['gmail']['unread'] = 1
         else:
-            snapshot['gmail'].update(status='stale',message='Could not mark this message as read. Retry.')
+            snapshot['gmail'].update(status='stale',actionError=True,message='Could not mark this message as read. Retry.')
         emit()
+    elif command['action'] == 'fixture-outage':
+        for kind in ('gmail', 'calendar'):
+            snapshot[kind].update(status='stale',actionError=False,message='Sync unavailable.')
+        emit()
+    elif command['action'] == 'retry':
+        if command['kind'] == 'gmail':
+            snapshot['gmail'].update(status='ok',message='')
+        emit()
+    elif command['action'] == 'fixture-exit':
+        break

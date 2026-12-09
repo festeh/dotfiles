@@ -17,10 +17,9 @@ FocusScope {
         ? Number(provider.unread) > 0 ? String(provider.unread) : "" : GoogleWorkState.calendarView.label
     readonly property string iconName: kind === "gmail" ? "mail" : GoogleWorkState.calendarView.icon
     readonly property bool needsReconnect: ["auth", "setup"].includes(provider.status)
-    readonly property bool attention: GoogleWorkState.transportError.length > 0
-        || ["auth", "error", "setup", "stale"].includes(provider.status)
+    readonly property bool attention: needsReconnect || ["error", "stale"].includes(provider.status)
     readonly property color attentionColor: needsReconnect ? Theme.critical : Theme.attention
-    readonly property string tooltip: attention ? GoogleWorkState.transportError || provider.message || "Work data is out of date" : kind === "gmail"
+    readonly property string tooltip: attention ? provider.message || "Work data is out of date" : kind === "gmail"
         ? provider.unread === null || provider.unread === undefined ? "Work Gmail" : provider.unread + " unread work messages"
         : GoogleWorkState.calendarView.tooltip
     property bool tooltipReady: false

@@ -181,9 +181,12 @@ expired history cursor causes a full unread-index refresh. Calendar fetches a
 paginated eight-day agenda every three minutes. Meeting boundaries and midnight
 update locally using the shared clock and one boundary timer. Resume and network
 reconnection trigger a coalesced refresh; failed requests use bounded backoff.
-Gmail and Calendar have separate error states, preserving cached data as stale.
+Gmail and Calendar each keep their cached display for the first minute of a
+temporary sync failure. The shell retries the affected service every 15 seconds
+during that minute and restarts the helper if it stops.
 When reconnection is needed, the affected widget shows a red `!` badge, border
-and tinted background. Other sync errors use amber. Icons stay fully visible,
+and tinted background immediately. A sync failure that lasts a minute turns the
+affected widget amber until it recovers. Icons stay fully visible,
 including when there is no unread count or meeting time to display.
 
 Install the small Google authentication environment using the system interpreter

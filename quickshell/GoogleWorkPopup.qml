@@ -14,7 +14,7 @@ PopupWindow {
     readonly property var state: mail ? GoogleWorkState.gmail : GoogleWorkState.calendar
     readonly property var rows: mail ? state.rows || [] : GoogleWorkState.calendarView.rows
     readonly property bool emptyInbox: mail && rows.length === 0 && state.unread === 0
-        && state.status === "ok" && !state.loading && !GoogleWorkState.transportError
+        && state.status === "ok" && !state.loading
     signal dismissed()
     objectName: "work-popup-" + kind
     anchor.item: anchorItem
@@ -110,8 +110,8 @@ PopupWindow {
             Text {
                 width: parent.width
                 visible: text.length > 0
-                text: GoogleWorkState.transportError || (GoogleWorkState.snapshot.authorizing
-                    ? "Finish connecting your work account in the browser…" : root.state.message || "")
+                text: GoogleWorkState.snapshot.authorizing
+                    ? "Finish connecting your work account in the browser…" : root.state.message || ""
                 textFormat: Text.PlainText
                 wrapMode: Text.WordWrap
                 color: Theme.attention
@@ -119,7 +119,7 @@ PopupWindow {
             }
             CalendarAction {
                 visible: root.state.status === "auth" || root.state.status === "setup"
-                    || root.mail && !root.state.canMarkRead
+                    || root.mail && root.state.canMarkRead === false
                 enabled: !GoogleWorkState.snapshot.authorizing
                 text: root.mail && root.state.status !== "auth" ? "Enable Mark as read" : "Connect work account"
                 onClicked: GoogleWorkState.send({action: "authorize"})

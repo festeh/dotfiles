@@ -6,6 +6,7 @@ ShellRoot {
     id: root
     property int phase: 0
     property var events: null
+    property double outageObserved: 0
     function require(value, message): void { if (!value) throw new Error(message); }
     function find(item, name) {
         if (item.objectName === name) return item;
@@ -44,8 +45,10 @@ ShellRoot {
                     const button=root.find(mail.popupItem.contentItem,"work-read-0");
                     events.mouseClick(button,button.width/2,button.height/2,Qt.LeftButton,Qt.NoModifier,0);
                     root.phase=3;
-                } else if(root.phase === 3 && GoogleWorkState.gmail.status === "stale") {
+                } else if(root.phase === 3 && GoogleWorkState.snapshot.gmail.status === "stale") {
                     root.require(mail.labelText === "1" && mail.popupOpen,"Failed write hid mail or changed count");
+                    root.require(!mail.attention && mail.popupItem.state.message.includes("mark this message"),
+                        "A failed read action needs feedback inside the popup");
                     events.keyClick(Qt.Key_Escape,Qt.NoModifier,0);
                     root.require(!mail.popupOpen,"Escape did not close from read button");
                     const next=JSON.parse(JSON.stringify(GoogleWorkState.snapshot));
@@ -69,6 +72,47 @@ ShellRoot {
                     root.require(calendar.iconName === "palm" && calendar.labelText === "","Out of office should use palm");
                     root.phase=6;
                 } else if(root.phase === 6) {
+                    root.require(GoogleWorkState.gracePeriod === 60000 && GoogleWorkState.retryInterval === 15000,
+                        "Production recovery timing changed");
+                    const next=JSON.parse(JSON.stringify(GoogleWorkState.snapshot));
+                    next.gmail.status="ok";
+                    GoogleWorkState.receive(JSON.stringify(next));
+                    GoogleWorkState.gracePeriod=1400;
+                    GoogleWorkState.retryInterval=350;
+                    GoogleWorkState.send({action:"fixture-outage"});
+                    root.phase=7;
+                } else if(root.phase === 7 && GoogleWorkState.snapshot.calendar.status === "stale") {
+                    root.outageObserved=Date.now();
+                    root.require(!mail.attention && !calendar.attention && mail.labelText === "1"
+                        && calendar.tooltip === "Example meeting", "First sync failure changed the bar");
+                    root.require(!GoogleWorkState.gmail.message && !GoogleWorkState.calendar.message,
+                        "First sync failure leaked into popup feedback");
+                    root.phase=8;
+                } else if(root.phase === 8 && GoogleWorkState.snapshot.gmail.status === "ok") {
+                    root.require(!mail.attention && !calendar.attention, "Early retry showed a warning");
+                    root.phase=9;
+                } else if(root.phase === 9 && calendar.attention) {
+                    root.require(Date.now()-root.outageObserved >= GoogleWorkState.gracePeriod-150,
+                        "Calendar turned amber before its deadline");
+                    root.require(!mail.attention && calendar.attentionColor === Theme.attention
+                        && calendar.tooltip === "Sync unavailable.", "Persistent outage warning incorrect");
+                    const next=JSON.parse(JSON.stringify(GoogleWorkState.snapshot));
+                    next.gmail.status="auth"; next.calendar.status="setup";
+                    GoogleWorkState.receive(JSON.stringify(next));
+                    root.require(mail.attention && calendar.attention && mail.attentionColor === Theme.critical
+                        && calendar.attentionColor === Theme.critical, "Sign-in or setup warning delayed");
+                    next.gmail.status="ok"; next.calendar.status="ok";
+                    GoogleWorkState.receive(JSON.stringify(next));
+                    root.require(!mail.attention && !calendar.attention, "Recovery did not clear the bar");
+                    GoogleWorkState.send({action:"fixture-exit"});
+                    root.phase=10;
+                } else if(root.phase === 10 && GoogleWorkState.transportError) {
+                    root.require(!mail.attention && !calendar.attention && mail.labelText === "1",
+                        "Helper exit dropped cached data or showed a warning");
+                    root.phase=11;
+                } else if(root.phase === 11 && !GoogleWorkState.transportError) {
+                    root.require(mail.labelText === "2" && !mail.attention && !calendar.attention,
+                        "Helper did not restart and deliver fresh data");
                     console.log("GOOGLE_WORK_UI_PASSED");
                     Qt.quit();
                 }

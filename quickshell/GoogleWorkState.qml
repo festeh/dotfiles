@@ -10,12 +10,39 @@ QtObject {
     property var helperCommand: [Quickshell.shellPath("google-work")]
     property var snapshot: ({gmail: {status: "loading", unread: null, rows: [], busyIds: []},
                              calendar: {status: "loading", rows: []}, authorizing: false})
-    readonly property var gmail: snapshot.gmail
-    readonly property var calendar: snapshot.calendar
+    property int gracePeriod: 60000
+    property int retryInterval: 15000
+    readonly property var gmail: gmailGrace.display
+    readonly property var calendar: calendarGrace.display
     property Item popupOwner: null
     property var calendarView: WorkLogic.calendar([], Date.now())
     property string transportError: ""
     signal popupRequested(string kind)
+
+    readonly property GoogleWorkSyncGrace gmailGrace: GoogleWorkSyncGrace {
+        provider: root.snapshot.gmail
+        transportError: root.transportError
+        interval: root.gracePeriod
+    }
+    readonly property GoogleWorkSyncGrace calendarGrace: GoogleWorkSyncGrace {
+        provider: root.snapshot.calendar
+        transportError: root.transportError
+        interval: root.gracePeriod
+    }
+    readonly property Timer retry: Timer {
+        readonly property bool inGracePeriod: root.gmailGrace.recovering || root.calendarGrace.recovering
+        running: inGracePeriod
+            || (!!root.transportError && (root.gmailGrace.temporaryFailure || root.calendarGrace.temporaryFailure))
+        interval: inGracePeriod ? root.retryInterval : root.gracePeriod
+        repeat: true
+        onTriggered: {
+            if (root.transportError) root.refresh();
+            else {
+                if (root.gmailGrace.recovering) root.send({action: "retry", kind: "gmail"});
+                if (root.calendarGrace.recovering) root.send({action: "retry", kind: "calendar"});
+            }
+        }
+    }
 
     function updateCalendar(): void {
         calendarView = WorkLogic.calendar(calendar.rows || [], Date.now());
@@ -67,6 +94,7 @@ QtObject {
         stdinEnabled: true
         running: true
         stdout: SplitParser { onRead: data => root.receive(data) }
+        onStarted: if (root.popupOwner) root.show(root.popupOwner)
         onExited: root.transportError = "Work account service stopped. Refresh to retry."
     }
     readonly property IpcHandler ipc: IpcHandler {
@@ -76,9 +104,9 @@ QtObject {
         function open(kind: string): void { if (kind === "gmail" || kind === "calendar") root.popupRequested(kind); }
         function close(): void { if (root.popupOwner) root.hide(root.popupOwner); }
         function status(): string {
-            return JSON.stringify({gmail: root.gmail.status, unread: root.gmail.unread,
+            return JSON.stringify({gmail: root.snapshot.gmail.status, unread: root.gmail.unread,
                 previews: (root.gmail.rows || []).length, canMarkRead: !!root.gmail.canMarkRead,
-                calendar: root.calendar.status, meetings: (root.calendar.rows || []).length,
+                calendar: root.snapshot.calendar.status, meetings: (root.calendar.rows || []).length,
                 authorizing: !!root.snapshot.authorizing, popupOpen: !!root.popupOwner,
                 error: !!root.transportError});
         }
