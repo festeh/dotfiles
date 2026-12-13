@@ -99,8 +99,8 @@ focus returns. Power actions execute immediately;
 unavailable system capabilities are disabled. Lock is unavailable until a screen
 locker is configured, rather than issuing a lock request that does nothing.
 
-Widgets is a card dashboard without a search field: four firmware power-profile
-choices and a separate Sleep behavior card. Calendar and Audio stay in the bar.
+Widgets has four firmware power-profile choices, Sleep behavior and AI usage.
+Calendar and Audio stay in the bar.
 Sleep behavior offers explicit **Sleep after 25 min** and **Stay awake** choices,
 with a mauve border and label marking the selected choice. Supporting copy explains
 the current mode; a separate amber message reports other apps preventing sleep
@@ -130,6 +130,49 @@ Click it to open the Sleep behavior settings. It reads the acquired inhibitor
 at startup and follows changes even while the launcher is closed; normal sleep
 mode and other apps' inhibitors leave the indicator hidden.
 
+### AI usage
+
+Open Widgets with **Super+Shift+D**. Bars show remaining subscription allowances.
+Credit cards show the available balance. OpenAI and Gemini show the amount
+that expires next, the number of calendar days left and the date. Ollama
+shows its monthly reset. After a grant's expiry date, the card labels the
+saved amount as the last balance until you refresh it. Hover over a card
+for check times and expiry or reset details. Readings older than ten minutes are
+marked stale. Once a window resets, its previous percentage is only shown in
+the tooltip. Use Page Up and Page Down to scroll on smaller displays.
+
+On opening and every 30 seconds while visible, `provider_usage.py` reads the
+active Claude Team account's `cachedUsageUtilization` entry in `~/.claude.json`.
+When you open Widgets with a missing, stale or expired reading, Quickshell asks
+the installed Claude Code CLI to refresh its cache. **F5** also requests a
+refresh. These requests have a one-minute cooldown. The timer only rereads
+the cache and never starts Claude Code.
+
+Claude Code handles its own sign-in and contacts Anthropic. The widget sends
+a single experimental `get_usage` control request in safe mode with no model
+prompt, tools or session persistence. It discards the response and displays
+only the matching account's cached allowances. The widget never reads the
+credential store or forwards Claude data to `private`. If a Claude Code update
+changes the protocol or cache format, the last reading can become stale.
+
+The other cards come from `ssh private provider-usage status`. The standalone
+collector in `~/infra` refreshes subscriptions every five minutes. **F5** also
+requests a server collection. If SSH fails, the last server readings remain
+visible with an offline warning.
+
+Opening Widgets and passive polling use saved API balances. Click **Refresh API
+credits** in the AI usage header to check OpenAI and Gemini together. **F5**
+and the main refresh button include both checks in a full refresh. These
+actions share a one-minute cooldown for the billing pages.
+
+`provider-api-credits collect --upload` uses Kimi WebBridge to read OpenAI
+Credit grants and Google AI Studio billing in temporary background tabs in
+your signed-in browser. The Gemini API card shows eligible Google Cloud
+credits on the selected billing account. Each successful reading goes to
+`private` over SSH. A failed check leaves that card's previous balance visible.
+
+### Launcher history and checks
+
 History is private local data under `$XDG_STATE_HOME/quickshell/launcher.json`
 (default `~/.local/state`); covers live under `$XDG_CACHE_HOME/quickshell/launcher`
 (default `~/.cache`). Filenames and clipboard values are never logged or written
@@ -141,6 +184,7 @@ quickshell ipc --path ~/dotfiles/quickshell call launcher open widgets
 quickshell ipc --path ~/dotfiles/quickshell call launcher close
 node --test quickshell/tests/launcher-logic.test.cjs
 python3 quickshell/tests/launcher-backend.test.py
+python3 quickshell/tests/provider-usage.test.py
 python3 quickshell/tests/check-launcher-ui
 ```
 

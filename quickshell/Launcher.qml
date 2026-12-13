@@ -64,6 +64,10 @@ Scope {
     }
 
     function requestCatalog(action: string): void {
+        if (category === "widgets") {
+            if (action === "show") widgetScroll.contentY = 0;
+            usagePanel.read(action);
+        }
         recoveryAttempted = false;
         if (action === "show") openingClipboard = category === "clipboard";
         message = "";
@@ -120,6 +124,7 @@ Scope {
     }
 
     function moveSelection(delta: int): void {
+        if (category === "widgets") widgetScroll.contentY = 0;
         if (!results.length) return;
         if (category === "clipboard")
             resultsView.currentIndex = Math.max(0, Math.min(results.length - 1, resultsView.currentIndex + delta));
@@ -153,6 +158,10 @@ Scope {
         else if (control && event.key === Qt.Key_L) switchCategory(1);
         else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
             activate(results[resultsView.currentIndex], (event.modifiers & Qt.ShiftModifier) !== 0);
+        else if (category === "widgets" && (event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown)) {
+            const delta = event.key === Qt.Key_PageUp ? -widgetScroll.height : widgetScroll.height;
+            widgetScroll.contentY = Math.max(0, Math.min(widgetScroll.contentHeight - widgetScroll.height, widgetScroll.contentY + delta));
+        }
         else if (event.key === Qt.Key_F5) requestCatalog("refresh");
         else { event.accepted = false; return; }
         event.accepted = true;
@@ -285,7 +294,7 @@ Scope {
         visible: false
         screen: root.selectedScreen
         implicitWidth: Math.min(960, (screen ? screen.width : 1200) - 48)
-        implicitHeight: Math.min(590, (screen ? screen.height : 800) - 100)
+        implicitHeight: Math.min(root.category === "widgets" ? 740 : 590, (screen ? screen.height : 800) - 100)
         color: "transparent"
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.namespace: "quickshell-launcher"
@@ -566,174 +575,182 @@ Scope {
                     }
                 }
 
-                ColumnLayout {
-                    id: widgetCards
+                Flickable {
+                    id: widgetScroll
                     visible: root.category === "widgets"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    spacing: 16
+                    clip: true
+                    contentWidth: width
+                    contentHeight: widgetCards.implicitHeight
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-                    Rectangle {
-                        Layout.fillWidth: true
-                        implicitHeight: profilesColumn.implicitHeight + 36
-                        radius: 14
-                        color: Theme.surface
-                        ColumnLayout {
-                            id: profilesColumn
-                            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 18 }
-                            spacing: 14
-                            Text {
-                                text: "Power profile"
-                                color: Theme.text
-                                font { family: Theme.fontFamily; pixelSize: 15; bold: true }
-                            }
-                            Text {
-                                Layout.fillWidth: true
-                                text: "Choose how your laptop balances power, noise and speed."
-                                color: Theme.subtext
-                                wrapMode: Text.WordWrap
-                                font { family: Theme.fontFamily; pixelSize: 11 }
-                            }
-                            GridLayout {
-                                Layout.fillWidth: true
-                                columns: 2
-                                columnSpacing: 10; rowSpacing: 10
-                                Repeater {
-                                    model: (root.catalogs.widgets || []).filter(row => row.id.startsWith("profile:"))
-                                    delegate: Button {
-                                        id: profileChoice
-                                        required property var modelData
-                                        readonly property int resultIndex: root.results.findIndex(row => row.id === modelData.id)
-                                        Layout.fillWidth: true
-                                        Layout.preferredHeight: 58
-                                        enabled: modelData.enabled !== false
-                                        hoverEnabled: true
-                                        focusPolicy: Qt.NoFocus
-                                        opacity: enabled ? 1 : 0.5
-                                        padding: 14
-                                        Accessible.name: modelData.title
-                                        Accessible.description: modelData.selected ? "Current power profile" : "Set power profile"
-                                        background: Rectangle {
-                                            radius: 10
-                                            color: profileChoice.hovered ? Theme.hover : Theme.base
-                                            border { width: 1; color: profileChoice.modelData.selected ? Theme.accent
-                                                : root.currentIndex === profileChoice.resultIndex ? Theme.border : "transparent" }
-                                        }
-                                        contentItem: RowLayout {
-                                            Text {
-                                                Layout.fillWidth: true
-                                                text: profileChoice.modelData.title
-                                                color: profileChoice.modelData.selected ? Theme.accent : Theme.text
-                                                font { family: Theme.fontFamily; pixelSize: 12 }
-                                            }
-                                            IconImage {
-                                                implicitSize: 20
-                                                source: Qt.resolvedUrl("assets/power-" + profileChoice.modelData.id.slice(8) + ".svg")
-                                                opacity: profileChoice.modelData.selected ? 1 : 0.7
-                                            }
-                                        }
-                                        onClicked: {
-                                            root.currentIndex = resultIndex;
-                                            root.activate(modelData, false);
-                                            root.focusInput();
-                                        }
-                                    }
-                                }
-                            }
-                            Text {
-                                visible: (root.catalogs.widgets || []).length > 0
-                                    && !(root.catalogs.widgets || []).some(row => row.id.startsWith("profile:"))
-                                text: "Power profiles are unavailable on this system."
-                                color: Theme.muted
-                                font { family: Theme.fontFamily; pixelSize: 11 }
-                            }
-                        }
-                    }
+                    ColumnLayout {
+                        id: widgetCards
+                        width: widgetScroll.width - (widgetScroll.contentHeight > widgetScroll.height ? 12 : 0)
+                        spacing: 14
 
-                    Rectangle {
-                        id: sleepCard
-                        objectName: "launcher-sleep-behavior"
-                        readonly property var choices: (root.catalogs.widgets || []).filter(row => row.id.startsWith("idle:"))
-                        readonly property var awakeMode: choices.find(row => row.id === "idle:awake") || ({})
-                        readonly property var chosenMode: choices.find(row => row.selected)
-                        Layout.fillWidth: true
-                        implicitHeight: sleepColumn.implicitHeight + 36
-                        radius: 14
-                        color: Theme.surface
-                        ColumnLayout {
-                            id: sleepColumn
-                            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 18 }
-                            spacing: 12
-                            Text {
-                                text: "Sleep behavior"
-                                color: Theme.text
-                                font { family: Theme.fontFamily; pixelSize: 15; bold: true }
-                            }
-                            RowLayout {
-                                Layout.fillWidth: true
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: profilesColumn.implicitHeight + 28
+                            radius: 14
+                            color: Theme.surface
+                            ColumnLayout {
+                                id: profilesColumn
+                                anchors { left: parent.left; right: parent.right; top: parent.top; margins: 14 }
                                 spacing: 10
-                                Repeater {
-                                    model: sleepCard.choices
-                                    delegate: Button {
-                                        id: sleepChoice
-                                        required property var modelData
-                                        readonly property int resultIndex: root.results.findIndex(row => row.id === modelData.id)
-                                        objectName: "launcher-sleep-" + modelData.id.slice(5)
-                                        Layout.fillWidth: true
-                                        Layout.preferredWidth: 1
-                                        Layout.preferredHeight: 48
-                                        enabled: modelData.enabled !== false
-                                        opacity: enabled ? 1 : 0.5
-                                        hoverEnabled: true
-                                        focusPolicy: Qt.NoFocus
-                                        padding: 14
-                                        Accessible.name: modelData.title
-                                        Accessible.description: modelData.detail
-                                        Accessible.role: Accessible.RadioButton
-                                        Accessible.checkable: true
-                                        Accessible.checked: !!modelData.selected
-                                        background: Rectangle {
-                                            radius: 10
-                                            color: sleepChoice.hovered ? Theme.hover : Theme.base
-                                            border { width: 1; color: sleepChoice.modelData.selected ? Theme.accent
-                                                : root.currentIndex === sleepChoice.resultIndex ? Theme.border : "transparent" }
-                                        }
-                                        contentItem: Text {
-                                            text: sleepChoice.modelData.title
-                                            color: sleepChoice.modelData.selected ? Theme.accent : Theme.text
-                                            font { family: Theme.fontFamily; pixelSize: 12 }
-                                            verticalAlignment: Text.AlignVCenter
-                                        }
-                                        onClicked: {
-                                            root.currentIndex = resultIndex;
-                                            root.activate(modelData, false);
-                                            root.focusInput();
+                                Text {
+                                    text: "Power profile"
+                                    color: Theme.text
+                                    font { family: Theme.fontFamily; pixelSize: 15; bold: true }
+                                }
+                                GridLayout {
+                                    Layout.fillWidth: true
+                                    columns: width >= 600 ? 4 : 2
+                                    columnSpacing: 10; rowSpacing: 10
+                                    Repeater {
+                                        model: (root.catalogs.widgets || []).filter(row => row.id.startsWith("profile:"))
+                                        delegate: Button {
+                                            id: profileChoice
+                                            required property var modelData
+                                            readonly property int resultIndex: root.results.findIndex(row => row.id === modelData.id)
+                                            Layout.fillWidth: true
+                                            Layout.preferredWidth: 1
+                                            Layout.preferredHeight: 40
+                                            enabled: modelData.enabled !== false
+                                            hoverEnabled: true
+                                            focusPolicy: Qt.NoFocus
+                                            opacity: enabled ? 1 : 0.5
+                                            padding: 11
+                                            Accessible.name: modelData.title
+                                            Accessible.description: modelData.selected ? "Current power profile" : "Set power profile"
+                                            background: Rectangle {
+                                                radius: 10
+                                                color: profileChoice.hovered ? Theme.hover : Theme.base
+                                                border { width: 1; color: profileChoice.modelData.selected ? Theme.accent
+                                                    : root.currentIndex === profileChoice.resultIndex ? Theme.border : "transparent" }
+                                            }
+                                            contentItem: RowLayout {
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    text: profileChoice.modelData.title
+                                                    color: profileChoice.modelData.selected ? Theme.accent : Theme.text
+                                                    font { family: Theme.fontFamily; pixelSize: 12 }
+                                                }
+                                                IconImage {
+                                                    implicitSize: 20
+                                                    source: Qt.resolvedUrl("assets/power-" + profileChoice.modelData.id.slice(8) + ".svg")
+                                                    opacity: profileChoice.modelData.selected ? 1 : 0.7
+                                                }
+                                            }
+                                            onClicked: {
+                                                root.currentIndex = resultIndex;
+                                                root.activate(modelData, false);
+                                                root.focusInput();
+                                            }
                                         }
                                     }
                                 }
-                            }
-                            Text {
-                                Layout.fillWidth: true
-                                text: !sleepCard.choices.length ? "Reading sleep state…"
-                                    : !sleepCard.awakeMode.known ? "Sleep status unavailable"
-                                    : sleepCard.chosenMode ? sleepCard.chosenMode.detail : "Reading sleep state…"
-                                color: Theme.subtext
-                                wrapMode: Text.WordWrap
-                                font { family: Theme.fontFamily; pixelSize: 11 }
-                            }
-                            Text {
-                                objectName: "launcher-sleep-external"
-                                Layout.fillWidth: true
-                                visible: sleepCard.awakeMode.known === true && sleepCard.awakeMode.blockedByOther === true
-                                text: "Automatic sleep is currently paused by another app."
-                                color: Theme.attention
-                                wrapMode: Text.WordWrap
-                                font { family: Theme.fontFamily; pixelSize: 11 }
+                                Text {
+                                    visible: (root.catalogs.widgets || []).length > 0
+                                        && !(root.catalogs.widgets || []).some(row => row.id.startsWith("profile:"))
+                                    text: "Power profiles are unavailable on this system."
+                                    color: Theme.muted
+                                    font { family: Theme.fontFamily; pixelSize: 11 }
+                                }
                             }
                         }
-                    }
 
-                    Item { Layout.fillHeight: true }
+                        Rectangle {
+                            id: sleepCard
+                            objectName: "launcher-sleep-behavior"
+                            readonly property var choices: (root.catalogs.widgets || []).filter(row => row.id.startsWith("idle:"))
+                            readonly property var awakeMode: choices.find(row => row.id === "idle:awake") || ({})
+                            readonly property var chosenMode: choices.find(row => row.selected)
+                            Layout.fillWidth: true
+                            implicitHeight: sleepColumn.implicitHeight + 28
+                            radius: 14
+                            color: Theme.surface
+                            ColumnLayout {
+                                id: sleepColumn
+                                anchors { left: parent.left; right: parent.right; top: parent.top; margins: 14 }
+                                spacing: 10
+                                Text {
+                                    text: "Sleep behavior"
+                                    color: Theme.text
+                                    font { family: Theme.fontFamily; pixelSize: 15; bold: true }
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 10
+                                    Repeater {
+                                        model: sleepCard.choices
+                                        delegate: Button {
+                                            id: sleepChoice
+                                            required property var modelData
+                                            readonly property int resultIndex: root.results.findIndex(row => row.id === modelData.id)
+                                            objectName: "launcher-sleep-" + modelData.id.slice(5)
+                                            Layout.fillWidth: true
+                                            Layout.preferredWidth: 1
+                                            Layout.preferredHeight: 40
+                                            enabled: modelData.enabled !== false
+                                            opacity: enabled ? 1 : 0.5
+                                            hoverEnabled: true
+                                            focusPolicy: Qt.NoFocus
+                                            padding: 11
+                                            Accessible.name: modelData.title
+                                            Accessible.description: modelData.detail
+                                            Accessible.role: Accessible.RadioButton
+                                            Accessible.checkable: true
+                                            Accessible.checked: !!modelData.selected
+                                            background: Rectangle {
+                                                radius: 10
+                                                color: sleepChoice.hovered ? Theme.hover : Theme.base
+                                                border { width: 1; color: sleepChoice.modelData.selected ? Theme.accent
+                                                    : root.currentIndex === sleepChoice.resultIndex ? Theme.border : "transparent" }
+                                            }
+                                            contentItem: Text {
+                                                text: sleepChoice.modelData.title
+                                                color: sleepChoice.modelData.selected ? Theme.accent : Theme.text
+                                                font { family: Theme.fontFamily; pixelSize: 12 }
+                                                verticalAlignment: Text.AlignVCenter
+                                            }
+                                            onClicked: {
+                                                root.currentIndex = resultIndex;
+                                                root.activate(modelData, false);
+                                                root.focusInput();
+                                            }
+                                        }
+                                    }
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: !sleepCard.choices.length ? "Reading sleep state…"
+                                        : !sleepCard.awakeMode.known ? "Sleep status unavailable"
+                                        : sleepCard.chosenMode ? sleepCard.chosenMode.detail : "Reading sleep state…"
+                                    color: Theme.subtext
+                                    wrapMode: Text.WordWrap
+                                    font { family: Theme.fontFamily; pixelSize: 11 }
+                                }
+                                Text {
+                                    objectName: "launcher-sleep-external"
+                                    Layout.fillWidth: true
+                                    visible: sleepCard.awakeMode.known === true && sleepCard.awakeMode.blockedByOther === true
+                                    text: "Automatic sleep is currently paused by another app."
+                                    color: Theme.attention
+                                    wrapMode: Text.WordWrap
+                                    font { family: Theme.fontFamily; pixelSize: 11 }
+                                }
+                            }
+                        }
+
+                        UsagePanel {
+                            id: usagePanel
+                            active: root.opened && root.category === "widgets"
+                            Layout.fillWidth: true
+                        }
+                    }
                 }
 
                 Text {

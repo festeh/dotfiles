@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory(prefix='quickshell-launcher-ui-') as directory:
     runtime=root/'runtime'
     runtime.mkdir(mode=0o700)
     (root/'assets').symlink_to(config/'assets')
-    for name in ('LauncherLogic.js','Theme.qml','CalendarAction.qml','KeepAwakeWidget.qml','TrayTooltip.qml'):
+    for name in ('LauncherLogic.js','UsagePanel.qml','Theme.qml','CalendarAction.qml','KeepAwakeWidget.qml','TrayTooltip.qml'):
         (root/name).symlink_to(config/name)
     # Offscreen Qt has no layer-shell backend. Host the unchanged controller,
     # content and key handlers in an ordinary private QQuickWindow instead.
@@ -31,21 +31,63 @@ QtObject {
  function applicationInfo(ids,entry) { return {source:""}; }
 }
 ''')
-    (root/'qmldir').write_text('singleton Theme 1.0 Theme.qml\nsingleton WorkspaceState 1.0 WorkspaceState.qml\nLauncher 1.0 Launcher.qml\nCalendarAction 1.0 CalendarAction.qml\nKeepAwakeWidget 1.0 KeepAwakeWidget.qml\nTrayTooltip 1.0 TrayTooltip.qml\n')
+    (root/'qmldir').write_text('singleton Theme 1.0 Theme.qml\nsingleton WorkspaceState 1.0 WorkspaceState.qml\nLauncher 1.0 Launcher.qml\nUsagePanel 1.0 UsagePanel.qml\nCalendarAction 1.0 CalendarAction.qml\nKeepAwakeWidget 1.0 KeepAwakeWidget.qml\nTrayTooltip 1.0 TrayTooltip.qml\n')
     (root/'shell.qml').write_text((fixtures/'launcher-ui.qml').read_text())
     (root/'mock.py').write_text((fixtures/'launcher-mock.py').read_text())
+    # Never touch the real browser, Claude cache or SSH from this test.
+    (root/'provider_usage.py').write_text("""import calendar, json, sys, time
+from pathlib import Path
+now = int(time.time() * 1000)
+refresh = '--refresh' in sys.argv
+if '--refresh-credits' in sys.argv:
+    count = Path(__file__).with_name('credits.attempts')
+    attempt = int(count.read_text()) if count.exists() else 0
+    count.write_text(str(attempt+1))
+    credits = {'google_api': {'checked': now, 'windows': [
+        {'currency': '€', 'remaining': 94 if attempt else 95, 'limit': 100, 'percent': 94 if attempt else 95, 'label': 'Credits'}]}}
+    if not attempt:
+        credits['openai_api'] = {'checked': now, 'windows': [
+            {'currency': '$', 'remaining': 80.25, 'limit': 100, 'percent': 80.25, 'label': 'Credits'}]}
+    print(json.dumps({'credits': credits}))
+    sys.exit()
+count = Path(__file__).with_name('claude.attempts')
+attempt = int(count.read_text()) if count.exists() else 0
+if '--refresh-claude' in sys.argv:
+    count.write_text(str(attempt+1))
+    if attempt:
+        print(json.dumps({'claude': None}))
+        sys.exit()
+    attempt += 1
+expired = refresh or not attempt
+print(json.dumps({'claude': {'checked': now - (3600000 if expired else 0), 'windows': [
+    {'label': '5 hours', 'percent': 0, 'reset': now + (-1000 if expired else 3600000)},
+    {'label': 'Weekly', 'percent': 90, 'reset': now + 86400000}]}}))
+if '--refresh-claude' in sys.argv:
+    sys.exit()
+print(json.dumps({'offline': True} if refresh else {'checked': now, 'providers': {
+    'chatgpt': {'checked': now, 'windows': [{'label': 'Weekly', 'percent': 42}]},
+    'ollama': {'checked': now, 'windows': [
+        {'currency': '$', 'remaining': 45, 'limit': 60, 'percent': 75, 'reset': now + 86400000, 'label': 'Monthly credits'}]},
+    'openai_api': {'checked': now - 900000, 'windows': [
+        {'currency': '$', 'remaining': 2, 'limit': 5, 'percent': 40, 'label': 'Credits',
+         'expiring': 1.5, 'expires': calendar.timegm((2028, 1, 1, 0, 0, 0)) * 1000}]},
+    'google_api': {'checked': now - 900000, 'windows': [
+        {'currency': '€', 'remaining': 3, 'limit': 5, 'percent': 60, 'label': 'Credits',
+         'expiring': 2, 'expires': calendar.timegm((2028, 7, 1, 0, 0, 0)) * 1000}]}}}))
+""")
     env=os.environ.copy()
     env.update(QT_QPA_PLATFORM='offscreen',QT_QUICK_BACKEND='software',XDG_RUNTIME_DIR=str(runtime),
                HYPRLAND_INSTANCE_SIGNATURE='launcher-fixture',QT_IM_MODULE='compose',QT_NO_XDG_DESKTOP_PORTAL='1')
     result=subprocess.run(['quickshell','--path',str(root)],env=env,capture_output=True,text=True,timeout=30)
     output=result.stdout+result.stderr
-    if result.returncode or 'LAUNCHER_UI_PASSED' not in output:
+    if result.returncode or 'LAUNCHER_UI_PASSED' not in output or 'UsagePanel.qml[' in output:
         print(output)
         raise SystemExit('Launcher UI check failed')
     commands=[json.loads(line) for line in (root/'commands.jsonl').read_text().splitlines()]
+    assert (root/'claude.attempts').read_text() == '2', 'Expected one stale open and one explicit Claude refresh'
+    assert (root/'credits.attempts').read_text() == '2', 'Expected one pair of checks per cooldown period'
     assert (root/'shortcuts.attempts').read_text() == '3', 'Expected one automatic retry, then an explicit refresh'
-    assert not any(command['action']=='refresh' and command.get('category')!='shortcuts'
-                   for command in commands),'Escape triggered refresh'
+    assert [command.get('category') for command in commands if command['action']=='refresh' and command.get('category') != 'shortcuts'] == ['widgets', 'widgets'], 'Unexpected refresh'
     activations=[command for command in commands if command['action']=='activate']
     assert [(item['category'],item.get('paste')) for item in activations]==[('apps',False),('clipboard',True),('widgets',False),('widgets',False)],activations
     assert [item['id'] for item in activations if item['category']=='widgets']==['idle:awake','idle:auto'],'Sleep choice toggled instead of applying the requested mode'

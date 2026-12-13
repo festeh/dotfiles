@@ -33,6 +33,30 @@ ShellRoot {
         launcher.receive(JSON.stringify({type:"catalog", category:category, rows:rows, loading:false, message:""}));
     }
 
+    function checkCreditCards(content): void {
+        const panel = find(content, "usage-panel");
+        const saved = panel.now;
+        const expiry = find(content, "usage-openai_api-expiry");
+        const balance = find(content, "usage-openai_api-label");
+        require(find(content, "usage-ollama-expiry").text.startsWith("Resets in "), "Lost monthly reset");
+        require(find(content, "usage-chatgpt-bar").visible, "Lost subscription quota bar");
+        panel.now = new Date(2027, 11, 1, 23, 59).getTime();
+        for (const id of ["openai_api", "google_api", "ollama"]) {
+            require(!find(content, "usage-" + id + "-bar").visible, "Credit card still uses total-based bar");
+            require(find(content, "usage-" + id + "-label").text === "Available", "Missing available balance");
+        }
+        require(expiry.text.startsWith("Expires in 31d · "), "Missing next grant countdown and date");
+        require(find(content, "usage-openai_api-expiring").text === "$1.50", "Wrong expiring amount");
+        require(find(content, "usage-google_api-expiry").text.startsWith("Expires in 213d · "), "Wrong Gemini countdown");
+        panel.now = new Date(2027, 11, 31, 23, 59).getTime();
+        require(expiry.text.startsWith("Expires tomorrow"), "Missing tomorrow label");
+        panel.now = new Date(2028, 0, 1, 12).getTime();
+        require(expiry.text.startsWith("Expires today"), "Grant treated as expired at UTC midnight");
+        panel.now = new Date(2028, 0, 2).getTime();
+        require(expiry.text.startsWith("Expired") && balance.text === "Last balance", "Expired credits marked available");
+        panel.now = saved;
+    }
+
     function checkClipboardNavigation(field): void {
         const view = find(launcher.windowItem.contentItem, "launcher-results");
         require(launcher.currentIndex === 0 && view.currentItem.Accessible.name === "1. Entry 40",
@@ -119,6 +143,55 @@ ShellRoot {
                 } else if(root.phase===7) {
                     launcher.open("widgets"); root.phase=8;
                 } else if(root.phase===8 && launcher.results.length===3) {
+                    const content = launcher.windowItem.contentItem;
+                    if (!root.find(content, "usage-chatgpt-value") || root.find(content, "usage-claude-value")?.text !== "0%") return;
+                    root.require(root.find(content, "usage-chatgpt-value").text === "42%", "Missing remote allowance");
+                    root.require(root.find(content, "usage-claude-value").text === "0%", "Lost exhausted Team allowance");
+                    root.require(root.find(content, "usage-google_api-value").text === "€3.00", "Credit units missing");
+                    root.require(root.find(content, "usage-google_api-status").text.includes("Stale"), "Old credit marked fresh");
+                    root.require(root.find(content, "usage-panel").lastCreditAttempt === 0, "Opening Widgets launched billing");
+                    root.require(root.find(content, "usage-openai_api-value").text === "$2.00", "Missing saved credits");
+                    root.checkCreditCards(content);
+                    events.keyClick(Qt.Key_F5,Qt.NoModifier,0);
+                    root.phase=81;
+                } else if(root.phase===81) {
+                    const content = launcher.windowItem.contentItem;
+                    if (root.find(content, "usage-openai_api-value")?.text !== "$80.25") return;
+                    if (root.find(content, "usage-google_api-value")?.text !== "€95.00") return;
+                    root.require(root.find(content, "usage-google_api-expiry").text === "No expiry reported", "Missing expiry left old date");
+                    root.require(!root.find(content, "usage-refresh-credits").enabled, "Cooldown did not disable button");
+                    if (root.find(content, "usage-claude-value")?.text !== "—") return;
+                    root.require(root.find(content, "usage-chatgpt-value").text === "42%", "Offline refresh lost cached allowance");
+                    root.require(root.find(content, "usage-claude-status").text.includes("Stale"), "Expired window presented as current");
+                    const panel = root.find(content, "usage-panel");
+                    root.require(panel.lastClaudeAttempt > 0, "Opening stale limits skipped Claude refresh");
+                    panel.lastClaudeAttempt = 0;
+                    panel.read("poll");
+                    root.phase=82;
+                } else if(root.phase===82) {
+                    const content = launcher.windowItem.contentItem;
+                    if (root.find(content, "usage-claude-value")?.text !== "0%") return;
+                    root.require(root.find(content, "usage-panel").lastClaudeAttempt === 0, "Passive poll launched Claude");
+                    root.require(root.find(content, "usage-openai_api-value").text === "$80.25", "Stale poll lost billing update");
+                    root.require(root.find(content, "usage-google_api-value").text === "€95.00", "Stale poll lost Gemini credits");
+                    events.keyClick(Qt.Key_F5,Qt.NoModifier,0);
+                    root.phase=83;
+                } else if(root.phase===83) {
+                    const content = launcher.windowItem.contentItem;
+                    if (root.find(content, "usage-claude-status").text !== "Refresh failed") return;
+                    root.require(root.find(content, "usage-claude-value").text === "—", "Failed refresh lost the previous reading");
+                    const panel = root.find(content, "usage-panel");
+                    root.require(!panel.creditFailures.openai_api, "Billing cooldown skipped");
+                    panel.lastCreditAttempt = 0;
+                    const button = root.find(content, "usage-refresh-credits");
+                    root.require(button.enabled && button.visible, "Missing API credit refresh button");
+                    events.mouseClick(button,button.width/2,button.height/2,Qt.LeftButton,Qt.NoModifier,0);
+                    root.phase=84;
+                } else if(root.phase===84) {
+                    const content = launcher.windowItem.contentItem;
+                    if (root.find(content, "usage-openai_api-status").text !== "Refresh failed") return;
+                    root.require(root.find(content, "usage-openai_api-value").text === "$80.25", "Failed check cleared saved credits");
+                    root.require(root.find(content, "usage-google_api-value").text === "€94.00", "OpenAI failure blocked Gemini refresh");
                     field.text="awake";
                     launcher.currentIndex=launcher.results.findIndex(row=>row.id==="idle:awake");
                     launcher.focusInput();
